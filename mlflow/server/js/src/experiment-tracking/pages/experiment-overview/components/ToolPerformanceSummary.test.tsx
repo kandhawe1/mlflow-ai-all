@@ -14,6 +14,7 @@ import {
 import { setupServer } from '../../../../common/utils/setup-msw';
 import { rest } from 'msw';
 import { OverviewChartProvider } from '../OverviewChartContext';
+import { getAjaxUrl } from '@mlflow/mlflow/src/common/utils/FetchUtils';
 
 // Helper to create a count data point (grouped by tool name and status)
 const createCountDataPoint = (toolName: string, status: string, count: number) => ({
@@ -42,7 +43,7 @@ describe('ToolPerformanceSummary', () => {
   const timeBuckets = [startTimeMs, startTimeMs + 3600000, endTimeMs];
 
   const contextProps = {
-    experimentId: testExperimentId,
+    experimentIds: [testExperimentId],
     startTimeMs,
     endTimeMs,
     timeIntervalSeconds,
@@ -76,7 +77,7 @@ describe('ToolPerformanceSummary', () => {
   // Handler returns different responses based on metric_name in request body
   const setupTraceMetricsHandler = (countDataPoints: any[], latencyDataPoints: any[]) => {
     server.use(
-      rest.post('ajax-api/3.0/mlflow/traces/metrics', async (req, res, ctx) => {
+      rest.post(getAjaxUrl('ajax-api/3.0/mlflow/traces/metrics'), async (req, res, ctx) => {
         const body = await req.json();
         if (body.metric_name === SpanMetricKey.SPAN_COUNT) {
           return res(ctx.json({ data_points: countDataPoints }));
@@ -98,7 +99,7 @@ describe('ToolPerformanceSummary', () => {
   describe('loading state', () => {
     it('should render loading skeleton while data is being fetched', async () => {
       server.use(
-        rest.post('ajax-api/3.0/mlflow/traces/metrics', (_req, res, ctx) => {
+        rest.post(getAjaxUrl('ajax-api/3.0/mlflow/traces/metrics'), (_req, res, ctx) => {
           return res(ctx.delay('infinite'));
         }),
       );
@@ -113,7 +114,7 @@ describe('ToolPerformanceSummary', () => {
   describe('error state', () => {
     it('should render error message when API call fails', async () => {
       server.use(
-        rest.post('ajax-api/3.0/mlflow/traces/metrics', (_req, res, ctx) => {
+        rest.post(getAjaxUrl('ajax-api/3.0/mlflow/traces/metrics'), (_req, res, ctx) => {
           return res(ctx.status(500), ctx.json({ error: 'API Error' }));
         }),
       );
@@ -172,7 +173,7 @@ describe('ToolPerformanceSummary', () => {
         expect(screen.getByText('Tool')).toBeInTheDocument();
         expect(screen.getByText('Calls')).toBeInTheDocument();
         expect(screen.getByText('Success')).toBeInTheDocument();
-        expect(screen.getByText('Latency')).toBeInTheDocument();
+        expect(screen.getByText('Latency (AVG)')).toBeInTheDocument();
       });
     });
 
@@ -378,7 +379,7 @@ describe('ToolPerformanceSummary', () => {
       });
 
       // Click Latency header
-      const latencyHeader = screen.getByRole('button', { name: /Latency/i });
+      const latencyHeader = screen.getByRole('button', { name: /Latency \(AVG\)/i });
       await userEvent.click(latencyHeader);
 
       // Should sort by latency descending
@@ -426,6 +427,52 @@ describe('ToolPerformanceSummary', () => {
       // Tool header should not have sort icon
       const toolHeader = screen.getByRole('button', { name: /^Tool$/i });
       expect(within(toolHeader).queryByRole('img', { hidden: true })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('scroll to chart functionality', () => {
+    it('should make tool names clickable', async () => {
+      setupTraceMetricsHandler(
+        [createCountDataPoint('test_tool', SpanStatus.OK, 100)],
+        [createLatencyDataPoint('test_tool', 200)],
+      );
+
+      renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByText('test_tool')).toBeInTheDocument();
+      });
+
+      // Tool name should be in a clickable element
+      const toolCell = screen.getByText('test_tool').closest('[role="button"]');
+      expect(toolCell).toBeInTheDocument();
+    });
+
+    it('should scroll to chart when tool name is clicked', async () => {
+      // Create a mock element to scroll to
+      const mockElement = document.createElement('div');
+      mockElement.id = 'tool-chart-click_tool';
+      mockElement.scrollIntoView = jest.fn();
+      document.body.appendChild(mockElement);
+
+      setupTraceMetricsHandler(
+        [createCountDataPoint('click_tool', SpanStatus.OK, 100)],
+        [createLatencyDataPoint('click_tool', 200)],
+      );
+
+      renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByText('click_tool')).toBeInTheDocument();
+      });
+
+      const toolCell = screen.getByText('click_tool').closest('[role="button"]');
+      await userEvent.click(toolCell!);
+
+      expect(mockElement.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+
+      // Cleanup
+      document.body.removeChild(mockElement);
     });
   });
 });

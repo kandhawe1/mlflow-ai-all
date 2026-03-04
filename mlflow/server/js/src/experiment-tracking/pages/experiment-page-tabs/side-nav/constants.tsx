@@ -32,7 +32,7 @@ export type ExperimentPageSideNavConfig = {
 
 export type ExperimentPageSideNavSectionKey = 'top-level' | 'observability' | 'evaluation' | 'prompts-versions';
 
-const ExperimentPageSideNavGenAIConfig = {
+export const ExperimentPageSideNavGenAIConfig = {
   observability: [
     {
       label: (
@@ -107,7 +107,7 @@ const ExperimentPageSideNavGenAIConfig = {
   ],
 };
 
-const ExperimentPageSideNavCustomModelConfig = {
+export const ExperimentPageSideNavCustomModelConfig = {
   'top-level': [
     {
       label: (
@@ -185,7 +185,7 @@ export const useExperimentPageSideNavConfig = ({
     experimentKind === ExperimentKind.GENAI_DEVELOPMENT ||
     experimentKind === ExperimentKind.GENAI_DEVELOPMENT_INFERRED
   ) {
-    return {
+    const baseConfig = {
       'top-level': [
         ...(shouldEnableExperimentOverviewTab()
           ? [
@@ -236,6 +236,8 @@ export const useExperimentPageSideNavConfig = ({
           ]
         : ExperimentPageSideNavGenAIConfig.evaluation,
     };
+
+    return baseConfig;
   }
 
   return ExperimentPageSideNavCustomModelConfig;
