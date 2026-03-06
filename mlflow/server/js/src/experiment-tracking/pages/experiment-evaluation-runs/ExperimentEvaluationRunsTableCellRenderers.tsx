@@ -15,7 +15,7 @@ import {
 } from '@databricks/design-system';
 import type { ColumnDef, HeaderContext } from '@tanstack/react-table';
 import { DatasetSourceTypes, RunEntity } from '../../types';
-import { Link } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
+import { Link, useNavigate } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import { useGetLoggedModelQuery } from '../../hooks/logged-models/useGetLoggedModelQuery';
 import Routes from '../../routes';
 import { useSaveExperimentRunColor } from '../../components/experiment-page/hooks/useExperimentRunColor';
@@ -28,7 +28,11 @@ import { FormattedMessage } from 'react-intl';
 import type { RunEntityOrGroupData } from './ExperimentEvaluationRunsPage.utils';
 import { useExperimentEvaluationRunsRowVisibility } from './hooks/useExperimentEvaluationRunsRowVisibility';
 import { RunPageTabName } from '../../constants';
-import { shouldEnableImprovedEvalRunsComparison } from '../../../common/utils/FeatureUtils';
+import {
+  shouldEnableImprovedEvalRunsComparison,
+  shouldShowEvalRunsIssuesPanel,
+} from '../../../common/utils/FeatureUtils';
+import { MLFLOW_RUN_IS_ISSUE_DETECTION_TAG } from '../../constants';
 import { DatasetLink } from '../experiment-evaluation-datasets/DatasetLink';
 
 export const CheckboxCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({
@@ -63,19 +67,34 @@ export const RunNameCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({
   const { theme } = useDesignSystemTheme();
   const saveRunColor = useSaveExperimentRunColor();
   const getRunColor = useGetExperimentRunColor();
+  const navigate = useNavigate();
 
   if ('subRuns' in row.original) {
     return <div>-</div>;
   }
 
   const runUuid = row.original.info.runUuid;
+  const experimentId = row.original.info.experimentId;
+  const tags = row.original.data?.tags ?? [];
+  const isIssueDetectionRun = tags.some((tag) => tag.key === MLFLOW_RUN_IS_ISSUE_DETECTION_TAG);
+  const showIssuesPanelFlag = shouldShowEvalRunsIssuesPanel();
+
+  const handleClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    // When flag is ON and clicking on an issue detection run, navigate to the issue detection run details page
+    if (isIssueDetectionRun && showIssuesPanelFlag) {
+      navigate(Routes.getIssueDetectionRunDetailsRoute(experimentId, runUuid));
+      return;
+    }
+    // Otherwise follow old behavior - open the right-side panel
+    (meta as any).setSelectedRunUuid?.(runUuid);
+  };
 
   return (
     <div
       css={{ overflow: 'hidden', display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}
-      onClick={() => {
-        (meta as any).setSelectedRunUuid?.(runUuid);
-      }}
+      onClick={handleClick}
+      onMouseDown={(e) => e.stopPropagation()}
     >
       <RunColorPill
         color={getRunColor(runUuid)}
