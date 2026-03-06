@@ -2,7 +2,9 @@ import { describe, test, expect, jest, beforeEach } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
 import { renderWithDesignSystem, screen, waitFor } from '../../../../../common/utils/TestUtils.react18';
 import { IssueDetectionModal } from './IssueDetectionModal';
+import { useCreateSecret } from '../../../../../gateway/hooks/useCreateSecret';
 
+jest.mock('../../../../../gateway/hooks/useCreateSecret');
 jest.mock('../../../../../gateway/components/create-endpoint/ProviderSelect', () => ({
   ProviderSelect: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
     <select data-testid="provider-select" value={value} onChange={(e) => onChange(e.target.value)}>
@@ -54,33 +56,45 @@ jest.mock('./IssueDetectionAdvancedSettings', () => ({
   IssueDetectionAdvancedSettings: () => <div data-testid="advanced-settings">Advanced Settings</div>,
 }));
 
+jest.mock('../../../SelectTracesModal', () => ({
+  SelectTracesModal: ({ onClose, onSuccess }: { onClose: () => void; onSuccess: (traceIds: string[]) => void }) => (
+    <div data-testid="select-traces-modal">
+      <button data-testid="select-traces-cancel" onClick={onClose}>
+        Cancel
+      </button>
+      <button data-testid="select-traces-confirm" onClick={() => onSuccess(['trace-1', 'trace-2'])}>
+        Select
+      </button>
+    </div>
+  ),
+}));
+
 describe('IssueDetectionModal', () => {
   const defaultProps = {
-    visible: true,
     onClose: jest.fn(),
     experimentId: 'exp-123',
   };
 
+  let mockCreateSecret: jest.Mock;
+
   beforeEach(() => {
     jest.clearAllMocks();
+    mockCreateSecret = jest.fn(() => Promise.resolve());
     mockUseApiKeyConfiguration.mockReturnValue({
       existingSecrets: [],
       authModes: [],
       defaultAuthMode: undefined,
       isLoadingProviderConfig: false,
     });
+    jest.mocked(useCreateSecret).mockReturnValue({
+      mutateAsync: mockCreateSecret,
+    } as any);
   });
 
-  test('renders modal when visible', () => {
+  test('renders modal', () => {
     renderWithDesignSystem(<IssueDetectionModal {...defaultProps} />);
 
     expect(screen.getByText('Detect Issues')).toBeInTheDocument();
-  });
-
-  test('does not render modal when not visible', () => {
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} visible={false} />);
-
-    expect(screen.queryByText('Detect Issues')).not.toBeInTheDocument();
   });
 
   test('renders description text', () => {
@@ -132,8 +146,18 @@ describe('IssueDetectionModal', () => {
     expect(submitButton).toBeDisabled();
   });
 
-  test('submit button is enabled when form is complete with existing key', async () => {
+  test('submit button is disabled without traces selected', async () => {
     renderWithDesignSystem(<IssueDetectionModal {...defaultProps} />);
+
+    await userEvent.selectOptions(screen.getByTestId('provider-select'), 'openai');
+    await userEvent.click(screen.getByTestId('set-existing-key'));
+
+    const submitButton = screen.getByText('Run Analysis').closest('button');
+    expect(submitButton).toBeDisabled();
+  });
+
+  test('submit button is enabled when form is complete with existing key and traces', async () => {
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
 
     await userEvent.selectOptions(screen.getByTestId('provider-select'), 'openai');
     await userEvent.click(screen.getByTestId('set-existing-key'));
@@ -142,8 +166,8 @@ describe('IssueDetectionModal', () => {
     expect(submitButton).not.toBeDisabled();
   });
 
-  test('submit button is enabled when form is complete with new key', async () => {
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} />);
+  test('submit button is enabled when form is complete with new key and traces', async () => {
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
 
     await userEvent.selectOptions(screen.getByTestId('provider-select'), 'openai');
     await userEvent.click(screen.getByTestId('set-new-key'));
@@ -192,7 +216,9 @@ describe('IssueDetectionModal', () => {
   test('calls onClose and resets form when submit is clicked', async () => {
     const onClose = jest.fn();
 
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} onClose={onClose} />);
+    renderWithDesignSystem(
+      <IssueDetectionModal {...defaultProps} onClose={onClose} initialSelectedTraceIds={['trace-1']} />,
+    );
 
     await userEvent.selectOptions(screen.getByTestId('provider-select'), 'openai');
     await userEvent.click(screen.getByTestId('set-existing-key'));
@@ -240,7 +266,7 @@ describe('IssueDetectionModal', () => {
       isLoadingProviderConfig: false,
     });
 
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} />);
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
 
     // When selecting a provider with available secrets, it should default to existing mode
     await userEvent.selectOptions(screen.getByTestId('provider-select'), 'openai');
@@ -250,5 +276,116 @@ describe('IssueDetectionModal', () => {
     await userEvent.click(screen.getByTestId('set-existing-key'));
     const submitButton = screen.getByText('Run Analysis').closest('button');
     expect(submitButton).not.toBeDisabled();
+  });
+
+  test('renders traces selection section', () => {
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} />);
+
+    expect(screen.getByText('Traces')).toBeInTheDocument();
+    expect(screen.getByText('Select the traces to analyze for issues')).toBeInTheDocument();
+    expect(screen.getByText('Select traces')).toBeInTheDocument();
+  });
+
+  test('shows trace count when initial traces are provided', () => {
+    renderWithDesignSystem(
+      <IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1', 'trace-2', 'trace-3']} />,
+    );
+
+    expect(screen.getByText('3 traces selected')).toBeInTheDocument();
+  });
+
+  test('opens select traces modal when button is clicked', async () => {
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} />);
+
+    await userEvent.click(screen.getByText('Select traces'));
+
+    expect(screen.getByTestId('select-traces-modal')).toBeInTheDocument();
+  });
+
+  test('updates trace count after selecting traces', async () => {
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} />);
+
+    await userEvent.click(screen.getByText('Select traces'));
+    await userEvent.click(screen.getByTestId('select-traces-confirm'));
+
+    expect(screen.getByText('2 traces selected')).toBeInTheDocument();
+  });
+
+  test('closes select traces modal when cancel is clicked', async () => {
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} />);
+
+    await userEvent.click(screen.getByText('Select traces'));
+    expect(screen.getByTestId('select-traces-modal')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId('select-traces-cancel'));
+    expect(screen.queryByTestId('select-traces-modal')).not.toBeInTheDocument();
+  });
+
+  test('saves secret when save key checkbox is checked and form is submitted with new key', async () => {
+    const userEvent = (await import('@testing-library/user-event')).default;
+    const onClose = jest.fn();
+
+    renderWithDesignSystem(
+      <IssueDetectionModal {...defaultProps} onClose={onClose} initialSelectedTraceIds={['trace-1']} />,
+    );
+
+    await userEvent.selectOptions(screen.getByTestId('provider-select'), 'openai');
+    await userEvent.selectOptions(screen.getByTestId('model-select'), 'gpt-4');
+    await userEvent.click(screen.getByTestId('set-new-key'));
+    await userEvent.click(screen.getByText('Save this key for reuse'));
+
+    const submitButton = screen.getByText('Run Analysis').closest('button')!;
+    await userEvent.click(submitButton);
+
+    await waitFor(() => {
+      expect(mockCreateSecret).toHaveBeenCalledWith({
+        secret_name: 'my-key',
+        secret_value: { api_key: 'sk-123' },
+        provider: 'openai',
+        auth_config: undefined,
+      });
+    });
+  });
+
+  test('does not save secret when save key checkbox is not checked', async () => {
+    const userEvent = (await import('@testing-library/user-event')).default;
+    const onClose = jest.fn();
+
+    renderWithDesignSystem(
+      <IssueDetectionModal {...defaultProps} onClose={onClose} initialSelectedTraceIds={['trace-1']} />,
+    );
+
+    await userEvent.selectOptions(screen.getByTestId('provider-select'), 'openai');
+    await userEvent.selectOptions(screen.getByTestId('model-select'), 'gpt-4');
+    await userEvent.click(screen.getByTestId('set-new-key'));
+
+    const submitButton = screen.getByText('Run Analysis').closest('button')!;
+    await userEvent.click(submitButton);
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
+    });
+    expect(mockCreateSecret).not.toHaveBeenCalled();
+  });
+
+  test('does not save secret when using existing key', async () => {
+    const userEvent = (await import('@testing-library/user-event')).default;
+    const onClose = jest.fn();
+
+    renderWithDesignSystem(
+      <IssueDetectionModal {...defaultProps} onClose={onClose} initialSelectedTraceIds={['trace-1']} />,
+    );
+
+    await userEvent.selectOptions(screen.getByTestId('provider-select'), 'openai');
+    await userEvent.selectOptions(screen.getByTestId('model-select'), 'gpt-4');
+    await userEvent.click(screen.getByTestId('set-existing-key'));
+
+    const submitButton = screen.getByText('Run Analysis').closest('button')!;
+    await userEvent.click(submitButton);
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
+    });
+    expect(mockCreateSecret).not.toHaveBeenCalled();
   });
 });
