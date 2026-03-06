@@ -2,6 +2,7 @@ import importlib
 import importlib.metadata
 import logging
 import os
+import secrets
 import shlex
 import signal
 import sys
@@ -448,6 +449,11 @@ def _run_server(
                 "Server will start without job execution support. "
                 "Errors will be surfaced at job invocation time."
             )
+
+    if app_name == "basic-auth" and job_execution_enabled:
+        from mlflow.server.auth import _INTERNAL_GATEWAY_AUTH_TOKEN_ENV_VAR
+
+        env_map[_INTERNAL_GATEWAY_AUTH_TOKEN_ENV_VAR] = secrets.token_hex(32)
 
     if job_execution_enabled:
         # The `HUEY_STORAGE_PATH_ENV_VAR` is used by both MLflow server handler workers and
