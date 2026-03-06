@@ -25,12 +25,20 @@ class UserTraceDestinationRegistry:
     def __init__(self):
         self._global_value = None
         self._context_local_value = ContextVar("mlflow_trace_destination", default=None)
+        self._experiment_derived: tuple[str, TraceLocationBase] | None = None
 
     def get(self) -> TraceLocationBase | None:
-        """First check the context-local value, then the global value."""
+        # Precedence: context-local -> global -> experiment-derived -> env.
         if local_destination := self._context_local_value.get():
             return local_destination
-        return self._global_value or self._get_trace_location_from_env()
+        if self._global_value:
+            return self._global_value
+        if self._experiment_derived:
+            experiment_id, destination = self._experiment_derived
+            if self._is_experiment_derived_current(experiment_id):
+                return destination
+            self.clear_experiment_derived()
+        return self._get_trace_location_from_env()
 
     def set(self, value, context_local: bool = False):
         if context_local:
@@ -38,9 +46,36 @@ class UserTraceDestinationRegistry:
         else:
             self._global_value = value
 
+    def set_experiment_derived(self, value, experiment_id: str | None = None):
+        if experiment_id is None:
+            _logger.debug(
+                "Skipping experiment-derived destination cache because experiment_id is missing."
+            )
+            self.clear_experiment_derived()
+            return
+        self._experiment_derived = (experiment_id, value)
+
+    def clear_experiment_derived(self):
+        self._experiment_derived = None
+
     def reset(self):
         self._global_value = None
         self._context_local_value.set(None)
+        self._experiment_derived = None
+
+    def _is_experiment_derived_current(self, experiment_id: str) -> bool:
+        """Check if the cached experiment-derived destination still matches active experiment."""
+        try:
+            # Lazy import to avoid circular dependency.
+            from mlflow.tracking.fluent import _get_experiment_id
+
+            return _get_experiment_id() == experiment_id
+        except Exception:
+            _logger.debug(
+                "Failed to validate cached experiment-derived destination; invalidating cache.",
+                exc_info=True,
+            )
+            return False
 
     def _get_trace_location_from_env(self) -> TraceLocationBase | None:
         """
@@ -59,13 +94,21 @@ class UserTraceDestinationRegistry:
                             "because the tracing destination is set to Databricks."
                         )
                     return UCSchemaLocation(catalog_name, schema_name)
+                case [_, _, _]:
+                    raise MlflowException.invalid_parameter_value(
+                        f"Failed to parse trace location {location} from "
+                        "MLFLOW_TRACING_DESTINATION environment variable. "
+                        "Unity Catalog table-prefix destinations "
+                        "(<catalog_name>.<schema_name>.<table_prefix>) are not supported. "
+                        "Expected format: <catalog_name>.<schema_name> or <experiment_id>."
+                    )
                 case [experiment_id]:
                     return MlflowExperimentLocation(experiment_id)
                 case _:
                     raise MlflowException.invalid_parameter_value(
-                        f"Failed to parse trace location {location} rom MLFLOW_TRACING_DESTINATION "
-                        "environment variable. Expected format: <catalog_name>.<schema_name> or "
-                        "<experiment_id>"
+                        f"Failed to parse trace location {location} from "
+                        "MLFLOW_TRACING_DESTINATION environment variable. "
+                        "Expected format: <catalog_name>.<schema_name> or <experiment_id>"
                     )
         return None
 
